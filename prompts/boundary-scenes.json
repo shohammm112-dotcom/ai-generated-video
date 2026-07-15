@@ -1,0 +1,18 @@
+[
+  {
+    "name": "scene1_establish",
+    "prompt": "Cinematic wide shot of an empty foggy city street at night, glowing sodium streetlights fading into thick volumetric fog, wet reflective asphalt, a lone young woman in a long dark coat standing tiny and still in the far distance, utterly deserted, melancholic ethereal mood, muted teal and amber palette, slow subtle push-in, soft film grain, shallow depth of field."
+  },
+  {
+    "name": "scene2_approach",
+    "prompt": "Cinematic medium tracking shot of a young woman in a long dark coat walking slowly forward through thick fog on a deserted city street at night, streetlights flickering as she passes, reflections shimmering on wet asphalt, breath visible in cold air, melancholic ethereal mood, muted teal and amber palette, soft film grain, shallow depth of field."
+  },
+  {
+    "name": "scene3_threshold",
+    "prompt": "Cinematic close-up of a young woman's calm, otherworldly face lit by a pale glow beginning to bloom ahead of her, thick fog brightening, a faint shimmering boundary of light forming in front of her, deserted foggy city street behind, melancholic ethereal mood, muted teal turning to warm amber, slow zoom on her eyes, soft film grain."
+  },
+  {
+    "name": "scene4_crossing",
+    "prompt": "Cinematic shot of a young woman in a long dark coat stepping into a radiant threshold of light that splits the fog on a deserted city street, her silhouette slowly dissolving into glowing particles drifting upward, the street fading into ethereal white-gold light, dreamlike crossing between worlds, soft film grain, shallow depth of field."
+  }
+]

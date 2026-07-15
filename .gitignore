@@ -1,0 +1,7 @@
+outputs/
+*.mp4
+*.safetensors
+execution/kaggle_job/
+.tmp/
+__pycache__/
+*.Zone.Identifier

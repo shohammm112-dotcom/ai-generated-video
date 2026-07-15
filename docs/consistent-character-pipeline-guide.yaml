@@ -1,0 +1,541 @@
+# =============================================================================
+# CONSISTENT AI CHARACTER PIPELINE — COMPLETE BEGINNER'S GUIDE
+# =============================================================================
+# Based on: Mickmumpitz "Create HYPERREALISTIC Consistent AI Characters"
+#           https://www.youtube.com/watch?v=PhiPASFYBmk
+# Workflow files: "Mickmumpitz's workflows/" folder in this project
+# Read top to bottom. Every step has:
+#   why_smart  -> the technical explanation (learn the real concept)
+#   why_simple -> the same thing explained like you're 12
+#   traps      -> exactly where beginners get stuck, and how not to
+# =============================================================================
+
+meta:
+  goal: >
+    Turn ONE picture of a character into a trained AI model (a "LoRA") that can
+    generate that exact same character in any pose, outfit, scene — as
+    hyperrealistic HD images and videos.
+  total_time: "4-8 hours (most of it is waiting for downloads and training)"
+  total_cost: "$5-10 on a rented cloud GPU (RTX 4090, ~$0.40/hour)"
+  difficulty: "Beginner-friendly IF you follow the steps in order. Do not skip."
+  the_three_stages:
+    - "STAGE A: One image -> a full photo-dataset of your character (ComfyUI, CCC workflow)"
+    - "STAGE B: Dataset -> a trained character LoRA (AI Toolkit, NOT ComfyUI)"
+    - "STAGE C: LoRA -> final HD images & videos (ComfyUI, Wan 2.2 workflows)"
+  golden_rules:
+    - "Never skip a success_check. If it fails, fix it before moving on."
+    - "When something turns RED in ComfyUI, read the error text. It almost always names the missing thing."
+    - "Download models on the CLOUD machine with wget, never through your own laptop."
+    - "The durable assets are: your dataset, your LoRA, your renders. Everything else is disposable."
+
+# =============================================================================
+# GLOSSARY — read this first, refer back whenever confused
+# =============================================================================
+glossary:
+  ComfyUI:
+    smart: >
+      A node-based graphical frontend for diffusion models. You build/load a
+      graph of nodes; each node is one operation (load model, encode text,
+      sample, decode). Pressing "Queue" executes the graph left-to-right.
+    simple: >
+      A LEGO board for AI images. Each block does one small job, wires carry
+      the picture from block to block. You don't build the board — you load
+      someone else's finished board (a "workflow") and press Play.
+  workflow_json:
+    smart: >
+      The saved graph: nodes, their settings (widgets), and connections,
+      serialized as JSON. Drag-and-drop the .json into the ComfyUI browser
+      window to load it.
+    simple: "A save-file for the LEGO board. Drop it into ComfyUI and the whole board appears."
+  model_checkpoint:
+    smart: >
+      The neural network weights (billions of numbers) stored in a .safetensors
+      or .gguf file. Different files = different capabilities. They are big
+      (5-20 GB each) and must sit in the exact folder ComfyUI expects.
+    simple: "The AI's brain, as a file. Wrong folder = ComfyUI can't find the brain."
+  VRAM:
+    smart: >
+      GPU memory. The model must fit in VRAM (plus working space) to run fast.
+      This pipeline assumes 24 GB. Out-of-memory (OOM) errors mean the model +
+      images didn't fit.
+    simple: >
+      The desk size of the graphics card. Big brain + big picture need a big
+      desk. Too small a desk = things fall off = "CUDA out of memory" error.
+  GGUF_quantization:
+    smart: >
+      Compressing model weights to fewer bits (e.g. Q5 ~ 5.5 bits instead of 16).
+      Shrinks file & VRAM roughly 3x with small quality loss. Q8 > Q5 > Q4 > Q3
+      in quality, reverse order in size.
+    simple: "A zipped brain. Slightly dumber, way smaller. Q-number = how much brain is kept."
+  LoRA:
+    smart: >
+      Low-Rank Adaptation — a tiny add-on network (~100-600 MB) trained on top
+      of a frozen base model to teach it ONE new thing (your character). Loaded
+      alongside the base model at generation time, often with a strength value.
+    simple: >
+      A memory-card for the AI. The big brain stays the same; the card teaches
+      it exactly one new thing: what YOUR character looks like.
+  dataset_and_captions:
+    smart: >
+      Training images + a .txt caption per image describing it. The trainer
+      links the trigger word in captions to the visual identity. 15-30 varied,
+      high-res images is the sweet spot for a character.
+    simple: >
+      Flashcards for the AI. Photo on the front, description on the back.
+      The CCC workflow makes all the flashcards for you automatically.
+  sampler_and_steps:
+    smart: >
+      The iterative denoising loop. More steps = more refinement = slower.
+      "Distill" LoRAs (lightx2v/Lightning) compress 30+ steps into 4-8 with
+      minimal quality loss — that's why these workflows are fast.
+    simple: >
+      The AI paints in passes: blurry blob -> rough shape -> sharp photo.
+      Steps = number of passes. Special speed-LoRAs let 8 passes look like 30.
+  seed:
+    smart: >
+      The RNG initializer. Same seed + same settings = identical output.
+      Change the seed to get a different variation.
+    simple: "The dice roll. Same roll = same picture. New roll = new picture."
+  VAE:
+    smart: >
+      The encoder/decoder between pixel space and the compressed latent space
+      where diffusion actually happens. Video VAE decode is VRAM-hungry.
+    simple: "The translator between 'AI language' and actual pixels you can see."
+  text_encoder_CLIP:
+    smart: >
+      Converts your prompt into embeddings the diffusion model understands
+      (here: umt5-xxl for Wan, Qwen2.5-VL for Qwen). Separate download.
+    simple: "The part that reads your prompt and explains it to the artist."
+  custom_nodes:
+    smart: >
+      Community plugin packs adding node types ComfyUI lacks. Installed via
+      ComfyUI-Manager. Missing packs = red nodes. Quality/maintenance varies
+      wildly — expect one or two to misbehave.
+    simple: >
+      Extra LEGO pieces made by fans. The workflow needs 10 fan-packs.
+      Red block = a piece you haven't installed yet.
+  runpod_pod:
+    smart: >
+      A rented cloud machine with a GPU, billed per hour while running.
+      Container disk is wiped on termination; a NETWORK VOLUME persists and
+      should hold all models. Stop the pod to stop GPU billing.
+    simple: >
+      Renting a monster gaming PC by the hour. The network volume is your
+      backpack — it survives even when you hand the PC back.
+
+# =============================================================================
+# PHASE 0 — AT HOME, FREE, TODAY (no GPU needed)
+# =============================================================================
+phase_0_prepare_at_home:
+  time: "30-60 min"
+  cost: "$0"
+  steps:
+
+    - id: 0.1
+      title: "Pick and prepare your ONE input image"
+      why_smart: >
+        Everything downstream inherits from this image. The CCC workflow uses
+        Qwen Image Edit to re-imagine this exact person in new poses/scenes,
+        so identity information (face detail, lighting) must be present.
+      why_simple: >
+        Garbage in, garbage out — but for EVERYTHING you make afterwards.
+        Spend your effort here, it's the cheapest place to improve quality.
+      do:
+        - "Choose ONE character: real-photo style or stylized (anime, 3D...), both work."
+        - "Requirements: single person, front or 3/4 view, face clearly visible, good light, at least ~1024px on the short side."
+        - "If you don't have an image: generate one free (e.g. Flux on huggingface spaces, or any image AI) until you love it."
+        - "Save it as e.g. mychar_input.png somewhere you can find it."
+      traps:
+        - "TRAP: multiple people in frame -> dataset becomes a blend of both. One person only."
+        - "TRAP: heavy sunglasses/hat/side-profile -> the AI never learns the face. Show the face."
+        - "TRAP: tiny 512px image -> blurry dataset -> blurry LoRA forever. Use a big image."
+      success_check: "You have one sharp, well-lit, single-person image saved locally."
+      you_just_learned: "AI training quality is decided before any AI runs: by the data."
+
+    - id: 0.2
+      title: "Create accounts (all free to create)"
+      do:
+        - "runpod.io -> sign up -> add a payment card -> load $10 credit (that's the whole budget)."
+        - "huggingface.co -> sign up (free). Most models here download without login, but have it ready."
+        - "OPTIONAL civitai.com -> sign up. Only needed for the 3 optional 'realism' LoRAs in Stage C."
+      traps:
+        - "TRAP: Runpod bills by the SECOND the pod is running — even idle. Always STOP the pod when stepping away for hours."
+      success_check: "You can log into Runpod and see $10 balance."
+
+    - id: 0.3
+      title: "Know your local files"
+      do:
+        - "Your 5 workflow files are in: 'Mickmumpitz's workflows/' inside this project folder."
+        - "You will use only TWO of them: 260106_MICKMUMPITZ_CCC_3-8_SMPL.json (Stage A) and 251007_MICKMUMPITZ_WAN-2-2-VID_SMPL.json (+ the IMG one) (Stage C)."
+        - "Ignore CCC 3-6 and 3-7 — they are older versions of the same thing."
+      you_just_learned: "Version numbers on workflows matter; always use the newest unless it breaks."
+
+    - id: 0.4
+      title: "Watch the video sections ONCE before doing them"
+      do:
+        - "06:03 Using the Consistent Character Creator"
+        - "12:16 Training a LoRA"
+        - "18:42 Generating images / 22:05 Generating video"
+      why_simple: "10 minutes of watching saves an hour of confusion on a machine that bills per minute."
+
+# =============================================================================
+# PHASE 1 — RENT THE GPU (Runpod)
+# =============================================================================
+phase_1_rent_gpu:
+  time: "15-20 min"
+  cost: "~$0.40/hr once the pod starts + ~$0.07/GB/month for the volume"
+  steps:
+
+    - id: 1.1
+      title: "Create a NETWORK VOLUME first (do this BEFORE renting the pod)"
+      why_smart: >
+        Pods are ephemeral; their container disk dies on terminate. A network
+        volume is persistent NVMe storage mounted at /workspace. All 90 GB of
+        models go there ONCE, and every future pod reuses them.
+      why_simple: >
+        The rented PC gets wiped when you return it. The network volume is
+        your backpack — pack the heavy stuff in the backpack, not the PC.
+      do:
+        - "Runpod -> Storage -> New Network Volume."
+        - "Datacenter: pick one that ALSO shows RTX 4090 availability (check GPU Cloud first)."
+        - "Size: 150 GB. Name: comfy-models."
+      traps:
+        - "TRAP #1 (the most expensive beginner mistake): skipping the volume, downloading 90GB to the pod, terminating, losing everything, re-paying download time next session."
+        - "TRAP: volume and pod MUST be in the same datacenter, or you can't attach it."
+      success_check: "Volume shows as 'comfy-models, 150GB' in Storage tab."
+      you_just_learned: "Cloud rule #1: separate compute (disposable) from storage (persistent)."
+
+    - id: 1.2
+      title: "Deploy the pod"
+      do:
+        - "Runpod -> GPU Cloud -> select your datacenter -> RTX 4090 (24GB)."
+        - "Attach the network volume (it mounts at /workspace)."
+        - "Template: pick an official 'ComfyUI' template if offered; otherwise 'RunPod PyTorch 2.x' (we install ComfyUI ourselves in Phase 2 — it's 5 commands)."
+        - "Container disk: 30 GB is fine (models live on the volume)."
+        - "Pricing: On-Demand for your first session. (Spot is cheaper but can be killed mid-run — fine later, stressful today.)"
+        - "Deploy. Wait until status: Running."
+      traps:
+        - "TRAP: choosing 'Spot' on day 1 and losing the pod mid-download. Use On-Demand until you know the flow."
+        - "TRAP: renting an A4000/3090 to save $0.15/hr — 16GB cards will OOM in Stage B. 24GB minimum."
+      success_check: "Pod status 'Running', and 'Connect' button visible."
+
+# =============================================================================
+# PHASE 2 — INSTALL COMFYUI + THE WORKFLOW'S PLUGINS
+# =============================================================================
+phase_2_install_comfyui:
+  time: "20-30 min"
+  steps:
+
+    - id: 2.1
+      title: "Open a terminal on the pod and install ComfyUI onto the volume"
+      why_smart: >
+        Installing into /workspace (the volume) means ComfyUI itself, all
+        custom nodes AND models persist across pods. Only the Python env is
+        cheap to rebuild.
+      why_simple: "Install everything into the backpack, not the disposable PC."
+      do:
+        - "Pod -> Connect -> 'Start Web Terminal' (or SSH if you know how)."
+        - "cd /workspace"
+        - "git clone https://github.com/comfyanonymous/ComfyUI.git"
+        - "cd ComfyUI && pip install -r requirements.txt"
+        - "cd custom_nodes && git clone https://github.com/Comfy-Org/ComfyUI-Manager.git"
+        - "cd /workspace/ComfyUI && python main.py --listen 0.0.0.0 --port 8188"
+        - "Pod page -> Connect -> HTTP Service on port 8188 -> ComfyUI opens in your browser."
+      traps:
+        - "TRAP: skipping '--listen 0.0.0.0' -> ComfyUI runs but the browser link gives 'connection refused'."
+        - "TRAP: if the template already runs ComfyUI on another port, just use its existing button instead of installing again."
+        - "TRAP: closing the web terminal kills ComfyUI. Later, run it with: nohup python main.py --listen 0.0.0.0 --port 8188 > /workspace/comfy.log 2>&1 &"
+      success_check: "ComfyUI's node canvas loads in your browser tab."
+      you_just_learned: "Most 'AI apps' are just: git clone, pip install, run a web server."
+
+    - id: 2.2
+      title: "Load the CCC workflow and install its missing plugins"
+      do:
+        - "Drag 260106_MICKMUMPITZ_CCC_3-8_SMPL.json from your computer onto the ComfyUI browser window."
+        - "A wall of RED nodes appears. THIS IS NORMAL. Red = plugin not installed yet."
+        - "Click 'Manager' button -> 'Install Missing Custom Nodes' -> Install ALL listed."
+        - "Click 'Restart' in Manager when done, wait ~30s, then HARD-REFRESH the browser tab (Ctrl+Shift+R)."
+        - "Expected plugin packs (10): comfyui-easy-use, comfyui-kjnodes, rgthree-comfy, comfyui-impact-pack, comfyui-impact-subpack, comfyui-florence2, comfyui-custom-scripts, comfyui-videohelpersuite, ComfyUI-GGUF, comfyui-advancedliveportrait."
+      traps:
+        - "TRAP #1: installing nodes but NOT restarting + NOT refreshing the browser. Nodes stay red. Always: Install -> Restart -> hard refresh."
+        - "TRAP: comfyui-advancedliveportrait is ABANDONED (no updates since Aug 2024). If it errors and won't install: skip it. Find the emotions/EMOTIONS group in the graph, select those nodes, Ctrl+M to mute (bypass). You lose only auto-generated emotion faces — everything else works."
+        - "TRAP: panic at 400+ nodes. You will never edit them. You'll interact with ~3 places: load image, type name, press Run."
+      success_check: "After restart+refresh, zero red nodes (or only the muted emotions group)."
+      you_just_learned: "Red nodes aren't errors — they're missing plugins. Manager fixes them."
+
+    - id: 2.3
+      title: "Snapshot your working plugin set"
+      why_smart: >
+        Manager snapshots pin the git commit of every custom node. When a
+        future update breaks something, you restore the snapshot instead of
+        debugging 10 plugins.
+      why_simple: "Save your game before the boss fight."
+      do:
+        - "Manager -> Snapshot Manager -> Save current snapshot."
+      you_just_learned: "Pin working versions of everything; upgrades are opt-in, not automatic."
+
+# =============================================================================
+# PHASE 3 — DOWNLOAD THE STAGE-A MODELS (~45 GB)
+# =============================================================================
+phase_3_download_ccc_models:
+  time: "20-40 min (mostly waiting; datacenter internet is FAST)"
+  why_smart: >
+    ComfyUI finds models by folder convention under ComfyUI/models/. The
+    workflow's dropdowns reference subfolders (qwen/, gguf/, flux/) — matching
+    them exactly means zero re-wiring.
+  why_simple: >
+    Each brain-file has an assigned shelf. Put the file on the right shelf
+    and the workflow finds it by itself.
+  steps:
+
+    - id: 3.1
+      title: "Run these in the pod web terminal (copy-paste block by block)"
+      do:
+        - |
+          cd /workspace/ComfyUI/models
+          mkdir -p unet/gguf clip/qwen vae/qwen checkpoints/flux loras/qwen model_patches clip_vision upscale_models
+        - |
+          # Qwen Image Edit 2511 (the dataset generator) - ~15GB
+          wget -c -O unet/gguf/qwen-image-edit-2511-Q5_1.gguf \
+            "https://huggingface.co/unsloth/Qwen-Image-Edit-2511-GGUF/resolve/main/qwen-image-edit-2511-Q5_1.gguf"
+        - |
+          # Qwen text encoder - ~9GB
+          wget -c -P clip/qwen \
+            "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors"
+        - |
+          # Qwen VAE
+          wget -c -P vae/qwen \
+            "https://huggingface.co/Comfy-Org/Qwen-Image_ComfyUI/resolve/main/split_files/vae/qwen_image_vae.safetensors"
+        - |
+          # Qwen Lightning 4-step speed LoRA
+          wget -c -P loras/qwen \
+            "https://huggingface.co/lightx2v/Qwen-Image-Edit-2511-Lightning/resolve/main/Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+        - |
+          # Flux dev fp8 (used by the USO refine/upscale stage) - ~17GB
+          wget -c -P checkpoints/flux \
+            "https://huggingface.co/Comfy-Org/flux1-dev/resolve/main/flux1-dev-fp8.safetensors"
+        - |
+          # USO style/identity module for Flux
+          wget -c -P loras \
+            "https://huggingface.co/Comfy-Org/USO_1.0_Repackaged/resolve/main/split_files/loras/uso-flux1-dit-lora-v1.safetensors"
+          wget -c -P model_patches \
+            "https://huggingface.co/Comfy-Org/USO_1.0_Repackaged/resolve/main/split_files/model_patches/uso-flux1-projector-v1.safetensors"
+          wget -c -P clip_vision \
+            "https://huggingface.co/Comfy-Org/sigclip_vision_384/resolve/main/sigclip_vision_patch14_384.safetensors"
+        - "In ComfyUI Manager -> Model Manager: search '4x-UltraSharp' -> install; search 'face_yolov8m' -> install."
+      traps:
+        - "TRAP #1: downloading on your laptop then uploading to the pod. Your home upload is 100x slower than the datacenter's wget. ALWAYS wget on the pod."
+        - "TRAP: 'wget -c' resumes a broken download — rerun the same command if it dies, don't start over."
+        - "TRAP: the original black-forest-labs/FLUX.1-dev repo is LOGIN-GATED. The Comfy-Org mirror above is not. Use the mirror."
+        - "TRAP: the workflow note says folder 'clip_visions' — the real ComfyUI folder is 'clip_vision' (no s). Use clip_vision."
+        - "TRAP: after downloading, dropdowns may still say 'null' or show red — click the dropdown on the loader node and select the file once, or just hard-refresh the browser."
+      success_check: |
+        du -sh /workspace/ComfyUI/models  ->  roughly 45G.
+        In ComfyUI, every loader node's dropdown shows a real filename, no red nodes.
+      you_just_learned: "Model files + folder conventions ARE the installation. No installers, just files on shelves."
+
+# =============================================================================
+# PHASE 4 — STAGE A: RUN THE CHARACTER CREATOR (one image -> dataset)
+# =============================================================================
+phase_4_run_ccc:
+  time: "15-30 min per run"
+  steps:
+
+    - id: 4.1
+      title: "Feed it your image and run"
+      do:
+        - "Find the input area (top-left region, group named like 'A - INPUT'): Load Image node -> upload mychar_input.png."
+        - "Find the character-name text box -> type a UNIQUE made-up trigger word, e.g. 'zxcital woman' (no real words — you want a token the model has never seen)."
+        - "Optional style prompt box: one sentence, e.g. 'photorealistic photo of a woman in a grey jacket'."
+        - "Press 'Queue Prompt' (Run). Watch nodes light up green one by one, left to right."
+        - "Progress bar sits at the top. Full run ~15-25 min on the 4090. You can watch generations appear live."
+      traps:
+        - "TRAP: using a common word ('anna', 'girl') as trigger word — it collides with what the model already knows and pollutes training. Invent a nonsense token."
+        - "TRAP: closing the browser does NOT stop the run (it runs on the server). Reopening the page later is fine; outputs land in ComfyUI/output regardless."
+        - "TRAP: first run stalls at a loader node for 2-3 min = the 15GB model loading from disk to VRAM. Normal. Only worry after 10 minutes frozen."
+        - "TRAP: 'CUDA out of memory' mid-run -> restart ComfyUI (frees VRAM), run again. If it repeats at the same node every time, your pod isn't a 24GB card — check."
+      success_check: >
+        A folder /workspace/ComfyUI/output/<YourCharacterName>_Dataset/ exists
+        containing ~15-25 images (turnaround, poses, close-ups, scenes) EACH
+        with a matching .txt caption file.
+      you_just_learned: "One diffusion 'app' is really a chain of many generations; ComfyUI just automates the chain."
+
+    - id: 4.2
+      title: "Quality-check the dataset like a trainer, not a fan"
+      why_smart: >
+        LoRA training amplifies whatever is consistent in the dataset —
+        including flaws. One wrong-face image in 20 measurably degrades
+        identity. Curation beats quantity.
+      why_simple: "The AI will learn EVERYTHING in these photos, including the mistakes. Delete the mistakes."
+      do:
+        - "Open the dataset folder (download a copy, or browse via ComfyUI's output viewer)."
+        - "DELETE any image where: the face doesn't look like the character, hands/limbs are mangled, or the style drifted."
+        - "Keep 15+ good images. If below 15, change the seed (find the main Seed node -> randomize) and run again to top up."
+        - "Skim 2-3 caption .txt files — they should describe the image and contain your trigger word."
+      success_check: "15-25 images you'd honestly say are the same person, each with a caption file."
+      you_just_learned: "Dataset curation is the highest-leverage manual step in all of AI training."
+
+    - id: 4.3
+      title: "SAVE THE DATASET OFF THE POD — right now"
+      do:
+        - "Zip it on the pod: cd /workspace/ComfyUI/output && zip -r mychar_dataset.zip <YourCharacterName>_Dataset/"
+        - "Download the zip to your computer (via the pod's file browser / Jupyter, or runpodctl / scp)."
+      traps:
+        - "TRAP: 'I'll download everything at the end' -> pod dies / gets terminated -> Stage A money wasted. Save durable assets the moment they exist."
+      you_just_learned: "Treat cloud machines as already-dead. Anything you care about leaves the machine immediately."
+
+# =============================================================================
+# PHASE 5 — STAGE B: TRAIN THE CHARACTER LORA (AI Toolkit, not ComfyUI)
+# =============================================================================
+phase_5_train_lora:
+  time: "1-3 hours training (unattended) + 20 min setup"
+  why_smart: >
+    Training runs gradient descent over the Wan 2.2 14B base with your 20
+    images, updating only small low-rank adapter matrices (the LoRA). 24GB
+    VRAM fits this with fp8 base quantization. Video-model LoRAs trained on
+    still images still work for video — identity transfers.
+  why_simple: >
+    You're sending the AI to school with your flashcards. School takes ~2
+    hours and costs ~$1. The diploma is a 300MB file.
+  steps:
+
+    - id: 5.1
+      title: "Get AI Toolkit running"
+      do:
+        - "Easiest: Runpod -> deploy the official 'AI Toolkit' template (by ostris) on your 4090 — it ships a web UI. Attach the same network volume."
+        - "Manual alternative on the same pod: git clone https://github.com/ostris/ai-toolkit into /workspace, pip install -r requirements.txt, run its UI."
+        - "Open the AI Toolkit web UI from the pod's Connect menu."
+      traps:
+        - "TRAP: running training and ComfyUI at the same time on one GPU -> both OOM. Stop ComfyUI first (it holds VRAM even when idle)."
+      success_check: "AI Toolkit web UI loads."
+
+    - id: 5.2
+      title: "Create the dataset + training job (follow video 12:16 alongside this)"
+      do:
+        - "In AI Toolkit: New Dataset -> upload your curated images AND their .txt captions."
+        - "New Job -> model: Wan 2.2 14B (T2V). If asked which stream: train the LOW-noise model (it carries detail/identity)."
+        - "Sensible beginner settings: rank 16-32, steps 2000-3000, resolution 768, save-every 250 steps, sample prompts containing your trigger word."
+        - "Enable the low-VRAM / fp8-quantization option so the 14B base fits in 24GB."
+        - "Start. Watch the sample images it generates every 250 steps — they should look more like your character over time."
+      traps:
+        - "TRAP: judging the LoRA by loss numbers. Ignore loss; judge the SAMPLE IMAGES."
+        - "TRAP: overtraining (5000+ steps) -> character looks 'deep-fried', same face glued on everything. When samples stop improving, stop."
+        - "TRAP: forgetting the trigger word in sample prompts -> samples look generic and you think training failed. It didn't — your prompt did."
+      success_check: "Sample images at step ~2000 clearly show YOUR character."
+      you_just_learned: "Training = repetition + checkpoints. You pick the best checkpoint, not the last one."
+
+    - id: 5.3
+      title: "Download the LoRA — the single most valuable file of this project"
+      do:
+        - "Grab the best checkpoint .safetensors (e.g. mychar_v1_002000.safetensors, ~300MB)."
+        - "Download it to your computer AND copy it to /workspace/ComfyUI/models/loras/wan/character/ on the volume."
+      you_just_learned: "8 hours of pipeline, distilled into one 300MB file you own forever."
+
+# =============================================================================
+# PHASE 6 — DOWNLOAD STAGE-C MODELS (Wan 2.2, ~40 GB)
+# =============================================================================
+phase_6_download_wan_models:
+  time: "20-30 min"
+  steps:
+
+    - id: 6.1
+      title: "Download Wan 2.2 models to the volume"
+      do:
+        - |
+          cd /workspace/ComfyUI/models
+          mkdir -p diffusion_models/wan text_encoders loras/wan/character
+        - |
+          # The two 14B video brains (high-noise draft + low-noise detail) - ~14GB each
+          wget -c -P diffusion_models/wan \
+            "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors"
+          wget -c -P diffusion_models/wan \
+            "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors"
+        - |
+          # Text encoder + VAE
+          wget -c -P text_encoders \
+            "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+          wget -c -P vae \
+            "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors"
+        - |
+          # Speed LoRA (8 steps instead of 30) - the workflow references this exact file
+          wget -c -P loras/wan \
+            "https://huggingface.co/Kijai/WanVideo_comfy/resolve/main/Wan21_T2V_14B_lightx2v_cfg_step_distill_lora_rank32.safetensors"
+        - "OPTIONAL (from civitai, needs free account): Instareal (high & low), Lenovo, stock_photography_wan22_LOW — realism LoRAs the author stacks. Skip for now; disable them in the workflow instead."
+      traps:
+        - "TRAP: the workflow expects files under models/diffusion_models/wan/ and models/loras/wan/ — keep the wan subfolders."
+        - "TRAP: Wan 2.1 vs 2.2 naming looks like a typo but isn't: the VAE and text encoder really are the 2.1 files, reused by 2.2."
+      success_check: "du -sh /workspace/ComfyUI/models -> roughly 85-90G total now."
+
+# =============================================================================
+# PHASE 7 — STAGE C: GENERATE IMAGES & VIDEOS OF YOUR CHARACTER
+# =============================================================================
+phase_7_generate:
+  time: "minutes per output"
+  steps:
+
+    - id: 7.1
+      title: "Images first (faster feedback loop)"
+      do:
+        - "Restart ComfyUI if AI Toolkit was using the GPU."
+        - "Drag 251007_MICKMUMPITZ_WAN-2-2-IMG_SMPL.json into the browser. Manager -> Install Missing Custom Nodes (adds RES4LYF, comfy-image-saver, WAS suite...) -> Restart -> hard refresh."
+        - "In BOTH 'Power Lora Loader' nodes (there are two: high-noise + low-noise): click the author's 'Cital3' character LoRA and replace it with YOUR LoRA file. Toggle OFF the civitai LoRAs you skipped."
+        - "Write a prompt USING YOUR TRIGGER WORD: 'zxcital woman reading in a sunlit cafe, 35mm photo'."
+        - "Queue. ~1-2 min per 1280x720 image."
+      traps:
+        - "TRAP #1: 'res_2s' sampler missing / KSampler errors -> the RES4LYF node pack didn't install. Manager -> search RES4LYF -> install -> restart."
+        - "TRAP: output ignores your character -> you forgot the trigger word, or replaced the LoRA in only ONE of the two loader nodes. Both samplers (high AND low noise) need it."
+        - "TRAP: washed-out/plastic look -> the realism LoRAs are toggled off; that's okay for now, or fetch them from civitai later."
+      success_check: "An image of YOUR character in a scene that never existed. Stare at it. You made a person."
+      you_just_learned: "Wan 2.2 runs TWO models per generation: high-noise does composition, low-noise does detail. Every setting exists twice."
+
+    - id: 7.2
+      title: "Video"
+      do:
+        - "Drag 251007_MICKMUMPITZ_WAN-2-2-VID_SMPL.json in. Same drill: missing nodes -> install -> restart -> replace Cital3 with your LoRA in both loaders."
+        - "Prompt with trigger word + MOTION words: 'zxcital woman turns her head and smiles, handheld camera, golden hour'."
+        - "Defaults are 1280x720, 41 frames, 8 steps -> ~2.5s clip, then FILM interpolation doubles smoothness. ~3-5 min per clip."
+      traps:
+        - "TRAP: OOM exactly at the VAE-decode/end stage (video decode is the VRAM spike). Fix: lower resolution to 960x544 in the EmptyHunyuanLatentVideo node, or reduce frames 41 -> 25."
+        - "TRAP: expecting 30-second clips. Wan generates ~2-5s shots. Films are made of shots — generate several and cut them together."
+      success_check: "An .mp4 in ComfyUI/output showing your character MOVING."
+
+    - id: 7.3
+      title: "Wrap up the session properly"
+      do:
+        - "Download all outputs you like + anything not yet saved locally."
+        - "Runpod -> STOP the pod (GPU billing ends; you keep paying ~cents/day for the volume only)."
+        - "Terminate the pod only if you're done for weeks — the volume still survives termination."
+      traps:
+        - "TRAP: leaving the pod Running overnight = ~$10 of nothing. STOP it."
+      you_just_learned: "The full modern character pipeline: edit-model -> dataset -> LoRA -> video model. Every AI studio does some version of exactly this."
+
+# =============================================================================
+# WHEN THINGS BREAK — the beginner debugging ladder
+# =============================================================================
+debugging_ladder:
+  - "1. READ the red error text in ComfyUI. The answer is usually in the first line (a filename, a node name, 'out of memory')."
+  - "2. Missing node type? -> Manager -> Install Missing Custom Nodes -> Restart -> hard refresh browser."
+  - "3. Model dropdown empty/red? -> file is in the wrong folder, or wrong subfolder. Check Phase 3/6 paths, then click the dropdown and re-select."
+  - "4. CUDA out of memory? -> restart ComfyUI first (clears leaked VRAM). Still OOM? lower resolution/frames. Still? your GPU is smaller than 24GB."
+  - "5. One plugin refuses to install (AdvancedLivePortrait is the usual suspect)? -> mute its group (select nodes, Ctrl+M) and continue. Don't let 5% block 95%."
+  - "6. Stuck > 30 min? -> Google the EXACT error line in quotes. Then the Mickmumpitz Discord (link on his Patreon) — this workflow has thousands of users who hit your exact problem."
+  - "7. Never retry the same failing thing more than twice without changing something."
+
+# =============================================================================
+# COST & TIME SUMMARY
+# =============================================================================
+budget:
+  network_volume_150gb: "~$10/month while it exists"
+  phase_2_3_setup_and_downloads: "~1.5 hr pod time ≈ $0.60"
+  phase_4_dataset_runs: "~1 hr ≈ $0.40"
+  phase_5_training: "~2-3 hr ≈ $1.20"
+  phase_6_7_generation: "~1-2 hr ≈ $0.60"
+  first_character_total: "≈ $3-5 + volume rent (+ your time: one focused day)"
+  every_next_character: "≈ $2-3 and half a day — the setup is already done"
+
+what_you_own_at_the_end:
+  - "A curated character dataset (reusable for any future model/trainer)"
+  - "A trained character LoRA (~300MB) — works in any Wan 2.2 setup, forever"
+  - "HD images & video clips of a consistent character that does not exist"
+  - "A snapshot-pinned, reusable cloud ComfyUI environment on your volume"
+  - "Actual understanding of models, LoRAs, samplers, VRAM, and datasets"
